@@ -9,6 +9,10 @@ comparsa de Estudiantes de Villena.
   centenas, dos últimas cifras y **reintegro**, con el **neto** tras Hacienda (20 % sobre lo que pase de 40.000 € por décimo).
 - Botones para **compartir por WhatsApp**: la invitación con el enlace y, durante el sorteo, el resumen de premios.
 - El número de participantes no tiene límite: es la gente que se apunte.
+- Cada uno puede **cambiar su nombre, número o dinero (o borrarlo) hasta el 22 de diciembre a las 8:00**.
+  Al apuntarse recibe un **código de 6 letras**; el móvil lo recuerda, y desde otro dispositivo se lo pide.
+  El administrador (con el PIN) puede modificar cualquiera. **A partir de las 8:00 no se puede modificar nada**,
+  ni siquiera con el PIN.
 
 ## Ficheros
 
@@ -57,10 +61,16 @@ clasp push
 | `NOMBRE_GRUPO` | Estudiantes · Los de la última fila | Título de la app |
 | `IMPORTE_DEFECTO` | 20 | € que aparecen por defecto al apuntarse |
 | `MODO_REPARTO` | `individual` | `individual`: cada uno cobra lo de su número · `bote`: se suma todo y se reparte según lo que ha jugado cada uno |
-| `ADMIN_PIN` | 1234 | Borrar participaciones y forzar la búsqueda de premios desde la app |
+| `ADMIN_PIN` | 1234 | Modificar o borrar cualquier participación (hasta el cierre) y forzar la búsqueda de premios |
 | `FUENTE` | `auto` | `manual` para no descargar nada y rellenar a mano la pestaña `Extraccion` |
 | `ID_SORTEO` | vacío | Id interno de SELAE, por si la búsqueda automática fallara |
-| `ALTAS_ABIERTAS` | `si` | Las altas se cierran solas cuando sale el primer número |
+| `CIERRE` | vacío (= 22/12 a las 8:00) | Fin de altas y cambios, formato `2026-12-22 08:00` |
+| `ALTAS_ABIERTAS` | `si` | `no` cierra ya altas y cambios. También se cierran solas al llegar el `CIERRE` |
+
+## Si alguien pierde su código
+
+Está en la columna **Codigo** de la pestaña `Participantes` (sólo la ve quien tiene acceso a la hoja).
+También puedes modificarlo tú desde la app con el PIN (Administración → Modo administrador → ✏️ Modificar).
 
 ## Tabla de premios (por décimo de 20 €)
 

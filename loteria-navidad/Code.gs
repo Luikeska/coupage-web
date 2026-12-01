@@ -16,10 +16,11 @@ var CONFIG_POR_DEFECTO = [
   ['NOMBRE_GRUPO', 'Estudiantes · Los de la última fila', 'Nombre que aparece en la app'],
   ['IMPORTE_DEFECTO', '20', 'Importe por defecto en € (un décimo = 20 €)'],
   ['MODO_REPARTO', 'individual', 'individual = cada uno cobra lo de su número · bote = se suma todo y se reparte según lo jugado'],
-  ['ADMIN_PIN', '1234', 'PIN para borrar participaciones y forzar actualización. ¡Cámbialo!'],
+  ['ADMIN_PIN', '1234', 'PIN para modificar o borrar cualquier participación y forzar actualización. ¡Cámbialo!'],
   ['FUENTE', 'auto', 'auto = descarga de loteriasyapuestas.es cada 5 min · manual = rellenas tú la hoja Extraccion'],
   ['ID_SORTEO', '', 'Opcional: id del sorteo en SELAE si la búsqueda automática falla'],
-  ['ALTAS_ABIERTAS', 'si', 'si/no · se cierran solas cuando empieza el sorteo']
+  ['CIERRE', '', 'Fin de altas y cambios, formato 2026-12-22 08:00 (vacío = 22/12 a las 8:00)'],
+  ['ALTAS_ABIERTAS', 'si', 'si/no · no = cerrar ya las altas y los cambios']
 ];
 
 // ---------------------------------------------------------------- Web app
@@ -53,7 +54,8 @@ function obtenerEstado() {
     grupo: cfg.NOMBRE_GRUPO,
     anio: cfg.ANIO,
     importeDefecto: Number(cfg.IMPORTE_DEFECTO) || 20,
-    altasAbiertas: altasAbiertas_(cfg, fase),
+    altasAbiertas: fase === 'antes' && String(cfg.ALTAS_ABIERTAS).toLowerCase() !== 'no' && Date.now() < fechaCierre_(cfg).getTime(),
+    cierre: fechaCierre_(cfg).toISOString(),
     fase: fase,
     inicioSorteo: cfg.ANIO + '-12-22T09:00:00+01:00',
     extraccion: {
@@ -67,7 +69,10 @@ function obtenerEstado() {
     url: ScriptApp.getService().getUrl() || '',
     resultado: res
   };
-  cache.put(CLAVE_CACHE, JSON.stringify(salida), 30);
+  // Caché corta y que nunca pase del momento del cierre
+  var hastaCierre = Math.floor((fechaCierre_(cfg).getTime() - Date.now()) / 1000);
+  var ttl = hastaCierre > 0 ? Math.max(1, Math.min(30, hastaCierre)) : 30;
+  cache.put(CLAVE_CACHE, JSON.stringify(salida), ttl);
   return salida;
 }
 
@@ -77,54 +82,113 @@ function textoFecha_(v) {
   return String(v);
 }
 
-function altasAbiertas_(cfg, fase) {
-  return String(cfg.ALTAS_ABIERTAS).toLowerCase() !== 'no' && fase === 'antes';
+/** Momento en que se cierran altas y cambios (por defecto el 22/12 a las 8:00, hora de Madrid). */
+function fechaCierre_(cfg) {
+  var txt = String(cfg.CIERRE || '').trim();               // formato "2026-12-22 08:00"
+  var m = txt.match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{1,2}):(\d{2})$/);
+  if (m) {
+    // Diciembre siempre es horario de invierno en Madrid (UTC+1)
+    return new Date(m[1] + '-' + m[2] + '-' + m[3] + 'T' + ('0' + m[4]).slice(-2) + ':' + m[5] + ':00+01:00');
+  }
+  return new Date(cfg.ANIO + '-12-22T08:00:00+01:00');
 }
 
-/** Alta de una participación desde la app. */
-function anadirParticipacion(datos) {
+/** ¿Se puede todavía apuntar, cambiar o borrar participaciones? */
+function cambiosAbiertos_(cfg) {
+  if (String(cfg.ALTAS_ABIERTAS).toLowerCase() === 'no') return false;
+  if (Date.now() >= fechaCierre_(cfg).getTime()) return false;
+  return construirExtraccion(leerExtraccion_()).total === 0;
+}
+
+function comprobarAbierto_(cfg) {
+  if (!cambiosAbiertos_(cfg)) {
+    throw new Error('Ya no se puede apuntar ni modificar: el plazo terminó el 22 de diciembre a las ' +
+      Utilities.formatDate(fechaCierre_(cfg), 'Europe/Madrid', 'H:mm') + '.');
+  }
+}
+
+function validarDatos_(datos, cfg) {
   datos = datos || {};
-  var cfg = leerConfig();
   var nombre = String(datos.nombre || '').replace(/\s+/g, ' ').trim().slice(0, 40);
   var numero = normalizarNumero(datos.numero);
   var importe = Math.round(Number(String(datos.importe || cfg.IMPORTE_DEFECTO).replace(',', '.')) * 100) / 100;
-
   if (!nombre) throw new Error('Pon tu nombre.');
   if (!numero) throw new Error('El número debe tener entre 1 y 5 cifras (00000 – 99999).');
   if (!(importe > 0) || importe > 5000) throw new Error('El importe debe estar entre 0,01 y 5.000 €.');
-  if (!altasAbiertas_(cfg, construirExtraccion(leerExtraccion_()).total > 0 ? 'en_curso' : 'antes')) {
-    throw new Error('Las altas están cerradas: el sorteo ya ha empezado.');
-  }
+  return { nombre: nombre, numero: numero, importe: importe };
+}
 
-  var lock = LockService.getScriptLock();
-  lock.waitLock(10000);
-  try {
-    var hoja = hoja_(HOJA_PARTICIPANTES);
-    var id = Utilities.getUuid().slice(0, 8);
-    hoja.appendRow([new Date(), nombre, "'" + numero, importe, id]);
-  } finally {
-    lock.releaseLock();
-  }
+/** Código de 6 caracteres para que cada uno pueda modificar lo suyo (sin letras confusas). */
+function nuevoCodigo_() {
+  var abc = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789', c = '';
+  for (var i = 0; i < 6; i++) c += abc.charAt(Math.floor(Math.random() * abc.length));
+  return c;
+}
+
+/** Alta de una participación desde la app. Devuelve el estado y el código para modificarla. */
+function anadirParticipacion(datos) {
+  var cfg = leerConfig();
+  var d = validarDatos_(datos, cfg);
+  comprobarAbierto_(cfg);
+  var id = Utilities.getUuid().slice(0, 8), codigo = nuevoCodigo_();
+  conBloqueo_(function () {
+    hoja_(HOJA_PARTICIPANTES).appendRow([new Date(), d.nombre, "'" + d.numero, d.importe, id, codigo, '']);
+  });
+  invalidarCache_();
+  var estado = obtenerEstado();
+  estado.nueva = { id: id, codigo: codigo, numero: d.numero };
+  return estado;
+}
+
+/**
+ * Modifica nombre, número o importe. cred = {codigo} (el de esa participación) o {pin} (administración).
+ * Sólo hasta el cierre (22/12, 8:00).
+ */
+function modificarParticipacion(id, datos, cred) {
+  var cfg = leerConfig();
+  var d = validarDatos_(datos, cfg);
+  comprobarAbierto_(cfg);
+  conBloqueo_(function () {
+    var fila = buscarFila_(id, cred, cfg);
+    fila.hoja.getRange(fila.n, 2, 1, 3).setValues([[d.nombre, "'" + d.numero, d.importe]]);
+    fila.hoja.getRange(fila.n, 7).setValue(new Date());
+  });
   invalidarCache_();
   return obtenerEstado();
 }
 
-/** Borrado de una participación (requiere PIN de administración). */
-function borrarParticipacion(id, pin) {
-  comprobarPin_(pin);
-  var lock = LockService.getScriptLock();
-  lock.waitLock(10000);
-  try {
-    var hoja = hoja_(HOJA_PARTICIPANTES);
-    var datos = hoja.getDataRange().getValues();
-    for (var i = datos.length - 1; i >= 1; i--) {
-      if (String(datos[i][4]) === String(id)) { hoja.deleteRow(i + 1); break; }
-    }
-  } finally {
-    lock.releaseLock();
-  }
+/** Borra una participación (con su código o con el PIN). Sólo hasta el cierre. */
+function borrarParticipacion(id, cred) {
+  var cfg = leerConfig();
+  comprobarAbierto_(cfg);
+  conBloqueo_(function () {
+    var fila = buscarFila_(id, cred, cfg);
+    fila.hoja.deleteRow(fila.n);
+  });
   invalidarCache_();
   return obtenerEstado();
+}
+
+function buscarFila_(id, cred, cfg) {
+  cred = cred || {};
+  var hoja = hoja_(HOJA_PARTICIPANTES);
+  var datos = hoja.getDataRange().getValues();
+  for (var i = 1; i < datos.length; i++) {
+    if (String(datos[i][4]) !== String(id)) continue;
+    var esAdmin = cred.pin && String(cred.pin) === String(cfg.ADMIN_PIN);
+    var codigo = String(cred.codigo || '').trim().toUpperCase();
+    if (!esAdmin && (!codigo || codigo !== String(datos[i][5]).trim().toUpperCase())) {
+      throw new Error('Código incorrecto. Es el que te salió al apuntarte (o pídeselo al administrador).');
+    }
+    return { hoja: hoja, n: i + 1 };
+  }
+  throw new Error('No encuentro esa participación (¿la han borrado?).');
+}
+
+function conBloqueo_(fn) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try { return fn(); } finally { lock.releaseLock(); }
 }
 
 /** Fuerza una descarga de resultados ahora mismo (requiere PIN). */
@@ -151,7 +215,8 @@ function configurar() {
   var props = PropertiesService.getScriptProperties();
   props.setProperty('SPREADSHEET_ID', ss.getId());
 
-  var p = asegurarHoja_(ss, HOJA_PARTICIPANTES, ['Fecha', 'Nombre', 'Numero', 'Importe', 'ID']);
+  var p = asegurarHoja_(ss, HOJA_PARTICIPANTES, ['Fecha', 'Nombre', 'Numero', 'Importe', 'ID', 'Codigo', 'Modificado']);
+  if (!p.getRange('F1').getValue()) p.getRange('F1:G1').setValues([['Codigo', 'Modificado']]).setFontWeight('bold');
   p.getRange('C:C').setNumberFormat('@');
   p.getRange('D:D').setNumberFormat('#,##0.00 "€"');
   var e = asegurarHoja_(ss, HOJA_EXTRACCION, ['Numero', 'Tipo']);

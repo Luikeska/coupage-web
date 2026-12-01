@@ -63,3 +63,23 @@ t('interpretar respuesta de SELAE', () => {
     '11840': 'QUINTO', '00001': 'PEDREA', '44444': 'QUINTO', '00033': 'PEDREA' });
 });
 console.log(`\n${ok} pruebas OK`);
+
+// ---- Cierre de altas y cambios (Code.gs) ----
+const ctx2 = { console, Utilities: { formatDate: () => '8:00', getUuid: () => 'abcdef123456' } };
+vm.createContext(ctx2);
+['Premios.gs', 'Code.gs'].forEach(f => vm.runInContext(fs.readFileSync(path.join(__dirname, '..', f), 'utf8'), ctx2));
+t('cierre por defecto: 22/12 a las 8:00 de Madrid', () => {
+  assert.strictEqual(vm.runInContext('fechaCierre_({ANIO:"2026", CIERRE:""}).toISOString()', ctx2), '2026-12-22T07:00:00.000Z');
+});
+t('cierre configurable', () => {
+  assert.strictEqual(vm.runInContext('fechaCierre_({ANIO:"2026", CIERRE:"2026-12-21 23:30"}).toISOString()', ctx2), '2026-12-21T22:30:00.000Z');
+});
+t('cambios cerrados después de la hora aunque no haya salido ningún número', () => {
+  vm.runInContext('leerExtraccion_ = function(){ return []; }', ctx2);
+  assert.strictEqual(vm.runInContext('cambiosAbiertos_({ANIO:"2000", CIERRE:"", ALTAS_ABIERTAS:"si"})', ctx2), false);
+  assert.strictEqual(vm.runInContext('cambiosAbiertos_({ANIO:"2999", CIERRE:"", ALTAS_ABIERTAS:"si"})', ctx2), true);
+  assert.strictEqual(vm.runInContext('cambiosAbiertos_({ANIO:"2999", CIERRE:"", ALTAS_ABIERTAS:"no"})', ctx2), false);
+  assert.throws(() => vm.runInContext('comprobarAbierto_({ANIO:"2000", CIERRE:"", ALTAS_ABIERTAS:"si"})', ctx2), /plazo terminó/);
+});
+t('código de 6 caracteres', () => assert.match(vm.runInContext('nuevoCodigo_()', ctx2), /^[A-HJ-NP-Z2-9]{6}$/));
+console.log(`${ok} pruebas OK en total`);

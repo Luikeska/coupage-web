@@ -15,6 +15,7 @@
   --mono:"JetBrains Mono",ui-monospace,Menlo,monospace;
 }
 *{box-sizing:border-box}
+[hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--text);font-family:var(--sans);font-size:15px;line-height:1.45;
   background-image:radial-gradient(1200px 500px at 50% -200px,#25306099,transparent)}
 .wrap{max-width:900px;margin:0 auto;padding:20px 16px 60px}
@@ -67,8 +68,16 @@ td.num,th.num{text-align:right;font-family:var(--mono);white-space:nowrap}
 .tag.pedrea{background:#2f6d52}
 .tag.menor{background:#36427a}
 .tag.reintegro{background:#4b3b6b}
-.borrar{grid-column:1/-1;justify-self:end;background:none;border:1px solid var(--red);color:#ff8f88;border-radius:8px;
+.editar{grid-column:1/-1;justify-self:end;background:none;border:1px solid var(--line);color:var(--muted);border-radius:8px;
   padding:3px 10px;font-size:12px;cursor:pointer}
+.edicion{grid-column:1/-1;display:grid;grid-template-columns:1.3fr 1fr .8fr;gap:8px;margin-top:6px}
+.edicion .botones{grid-column:1/-1;display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.edicion .btn{padding:8px 12px;font-size:14px}
+.btn.peligro{background:transparent;border:1px solid var(--red);color:#ff8f88}
+.codigo{font-family:var(--mono);font-size:20px;letter-spacing:.15em;color:var(--gold2);background:#0c1020;border:1px dashed var(--gold);
+  border-radius:8px;padding:2px 10px;display:inline-block;margin:0 4px}
+.plazo{background:#2a2208;border:1px solid #e8c15a55;border-radius:10px;padding:10px 12px;font-size:14px;margin-top:10px}
+@media (max-width:640px){.edicion{grid-template-columns:1fr 1fr}.edicion label:first-child{grid-column:1/-1}}
 form{display:grid;grid-template-columns:1.3fr 1fr .8fr auto;gap:10px;align-items:end}
 label{display:flex;flex-direction:column;gap:5px;font-size:13px;color:var(--muted)}
 input{background:#0c1020;color:var(--text);border:1px solid var(--line);border-radius:10px;padding:11px 12px;font:inherit;width:100%}
@@ -127,7 +136,7 @@ footer{text-align:center;color:var(--muted);font-size:12px;margin-top:30px}
       <summary>Administración</summary>
       <div class="admin">
         <input type="password" id="pin" placeholder="PIN" inputmode="numeric" autocomplete="off">
-        <button class="btn ghost" type="button" id="activarAdmin">Mostrar botones de borrar</button>
+        <button class="btn ghost" type="button" id="activarAdmin">Modo administrador</button>
         <button class="btn ghost" type="button" id="forzar">Buscar premios ahora</button>
       </div>
       <p class="msg" id="msgAdmin"></p>
@@ -139,7 +148,11 @@ footer{text-align:center;color:var(--muted);font-size:12px;margin-top:30px}
 </div>
 
 <script>
-var S = null, admin = false, temporizador = null, cuentaAtras = null;
+var S = null, admin = false, temporizador = null, cuentaAtras = null, editando = null;
+var FECHA_CIERRE = new Intl.DateTimeFormat('es-ES', {day:'numeric', month:'long', hour:'2-digit', minute:'2-digit', timeZone:'Europe/Madrid'});
+function codigos(){ try { return JSON.parse(localStorage.getItem('loteria_codigos') || '{}'); } catch (err) { return {}; } }
+function guardarCodigo(id, c){ try { var m = codigos(); m[id] = c; localStorage.setItem('loteria_codigos', JSON.stringify(m)); } catch (err) {} }
+function textoCierre(){ return FECHA_CIERRE.format(new Date(S.cierre)).replace(',', ' a las'); }
 var eur = new Intl.NumberFormat('es-ES', {style:'currency', currency:'EUR'});
 var hora = new Intl.DateTimeFormat('es-ES', {hour:'2-digit', minute:'2-digit', timeZone:'Europe/Madrid'});
 function $(id){ return document.getElementById(id); }
@@ -161,7 +174,7 @@ function pintar(estado){
   var r = S.resultado, t = r.totales, html = '';
 
   if (S.fase === 'antes') {
-    html += '<section class="card"><div class="cuenta" id="cuenta">—<small>para el sorteo · 22 de diciembre, 9:00</small></div></section>';
+    html += '<section class="card"><div class="cuenta" id="cuenta">—</div></section>';
   }
 
   html += '<section class="card"><div class="kpis">' +
@@ -184,9 +197,11 @@ function pintar(estado){
       '<label>Importe €<input name="importe" inputmode="decimal" value="' + S.importeDefecto + '"></label>' +
       '<button class="btn" type="submit" id="fEnviar">Añadir</button>' +
       '</form><p class="msg" id="msgForm"></p>' +
-      '<p class="nota">Un décimo son 20 €. Si compartís décimo, poned cada uno lo que juega (p. ej. 10 €).</p></section>';
+      '<p class="nota">Un décimo son 20 €. Si compartís décimo, poned cada uno lo que juega (p. ej. 10 €).</p>' +
+      '<div class="plazo">✏️ Puedes <b>cambiar el nombre, el número o el dinero</b> (o borrarlo) hasta el <b>' + esc(textoCierre()) +
+      '</b>. Desde ese momento ya no se puede modificar nada.</div></section>';
   } else if (S.fase === 'antes') {
-    html += '<section class="card"><p class="vacio">Las altas están cerradas.</p></section>';
+    html += '<section class="card"><p class="vacio">🔒 Altas y cambios cerrados desde el ' + esc(textoCierre()) + '. ¡Suerte a todos!</p></section>';
   }
 
   if (r.personas.length) {
@@ -219,7 +234,8 @@ function kpi(v, txt, oro){ return '<div class="kpi' + (oro ? ' oro' : '') + '"><
 
 function pintarEstado(){
   var x = S.extraccion, txt, cls = '';
-  if (S.fase === 'antes') txt = 'Sorteo el 22 de diciembre · buscaremos premios cada 5 minutos';
+  if (S.fase === 'antes') txt = S.altasAbiertas ? 'Apúntate o cambia tu número hasta el ' + esc(textoCierre()) :
+    '🔒 Altas cerradas · sorteo el 22 de diciembre a las 9:00';
   else if (S.fase === 'en_curso') { cls = 'live'; txt = '<b>En directo</b> · ' + x.total + ' de ' + x.de + ' números'; }
   else { cls = 'fin'; txt = '<b>Sorteo terminado</b> · ' + x.total + ' números'; }
   if (S.ultimaActualizacion) txt += ' · actualizado ' + hora.format(new Date(S.ultimaActualizacion));
@@ -241,25 +257,60 @@ function pintarLista(){
   var ps = S.resultado.participaciones.slice().sort(function(a, b){ return b.bruto - a.bruto || a.numero.localeCompare(b.numero); })
     .filter(function(p){ return !q || p.nombre.toLowerCase().indexOf(q) >= 0 || p.numero.indexOf(q) >= 0; });
   if (!ps.length) { $('lista').innerHTML = '<p class="vacio">' + (q ? 'Nada con ese filtro.' : 'Todavía no hay nadie. ¡Sé el primero de la última fila!') + '</p>'; return; }
+  var mios = codigos();
+  if (!S.altasAbiertas) editando = null;
   $('lista').innerHTML = ps.map(function(p){
     var tags = p.premios.map(function(x){ return '<span class="tag ' + x.clase + '">' + esc(x.etiqueta) + ' · ' + e(x.euros) + '/déc.</span>'; }).join('');
     if (!tags && S.fase === 'terminado') tags = '<span class="tag">Sin premio</span>';
-    return '<div class="part' + (p.bruto > 0 ? ' premio' : '') + '">' +
+    var h = '<div class="part' + (p.bruto > 0 ? ' premio' : '') + '" data-id="' + esc(p.id) + '">' +
       '<div class="decimo">' + p.numero + '</div>' +
-      '<div class="quien"><b>' + esc(p.nombre) + '</b><span>juega ' + e(p.importe) + '</span></div>' +
+      '<div class="quien"><b>' + esc(p.nombre) + '</b><span>juega ' + e(p.importe) + (mios[p.id] ? ' · tuyo' : '') + '</span></div>' +
       '<div class="cuanto">' + (S.fase !== 'antes' ? '<b class="' + (p.bruto > 0 ? 'pos' : 'neg') + '">' + e(p.bruto) + '</b>' +
         (p.impuesto > 0 ? '<span class="nota">neto ' + e(p.neto) + '</span>' : '') : '') + '</div>' +
-      (tags ? '<div class="tags">' + tags + '</div>' : '') +
-      (admin ? '<button class="borrar" data-id="' + esc(p.id) + '">Borrar</button>' : '') +
-      '</div>';
+      (tags ? '<div class="tags">' + tags + '</div>' : '');
+    if (S.altasAbiertas && editando === p.id) {
+      var pideCodigo = !admin && !mios[p.id];
+      h += '<form class="edicion">' +
+        '<label>Nombre<input name="nombre" required maxlength="40" value="' + esc(p.nombre) + '"></label>' +
+        '<label>Número<input name="numero" class="numero" required inputmode="numeric" pattern="[0-9]{1,5}" maxlength="5" value="' + p.numero + '"></label>' +
+        '<label>Importe €<input name="importe" inputmode="decimal" value="' + p.importe + '"></label>' +
+        (pideCodigo ? '<label style="grid-column:1/-1">Tu código (el que te salió al apuntarte)<input name="codigo" required maxlength="6" autocapitalize="characters" autocomplete="off" style="font-family:var(--mono);letter-spacing:.15em"></label>' : '') +
+        '<div class="botones"><button type="button" class="btn ghost" data-acc="cancelar">Cancelar</button>' +
+        '<button type="button" class="btn peligro" data-acc="borrar">Borrar</button>' +
+        '<button type="submit" class="btn">Guardar</button></div>' +
+        '<p class="msg err" style="grid-column:1/-1;margin:0"></p></form>';
+    } else if (S.altasAbiertas) {
+      h += '<button class="editar" type="button">✏️ Modificar</button>';
+    }
+    return h + '</div>';
   }).join('');
-  Array.prototype.forEach.call(document.querySelectorAll('.borrar'), function(btn){
-    btn.addEventListener('click', function(){
-      if (!confirm('¿Borrar esta participación?')) return;
-      btn.disabled = true;
-      llamar('borrarParticipacion', [btn.getAttribute('data-id'), $('pin').value], pintar, function(m){ alert(m); btn.disabled = false; });
-    });
+
+  Array.prototype.forEach.call(document.querySelectorAll('.editar'), function(btn){
+    btn.addEventListener('click', function(){ editando = btn.parentNode.getAttribute('data-id'); pintarLista(); });
   });
+  var f = document.querySelector('.edicion');
+  if (!f) return;
+  var id = editando, msg = f.querySelector('.msg');
+  function cred(){
+    var c = codigos()[id] || (f.codigo ? f.codigo.value.trim().toUpperCase() : '');
+    return admin ? { pin: $('pin').value, codigo: c } : { codigo: c };
+  }
+  function fallo(m){ msg.textContent = m; Array.prototype.forEach.call(f.querySelectorAll('button'), function(b){ b.disabled = false; }); }
+  function bloquear(){ msg.textContent = ''; Array.prototype.forEach.call(f.querySelectorAll('button'), function(b){ b.disabled = true; }); }
+  function hecho(st){
+    var c = cred().codigo; if (c && !admin) guardarCodigo(id, c);
+    editando = null; pintar(st);
+  }
+  f.querySelector('[data-acc=cancelar]').addEventListener('click', function(){ editando = null; pintarLista(); });
+  f.querySelector('[data-acc=borrar]').addEventListener('click', function(){
+    if (!confirm('¿Borrar esta participación?')) return;
+    bloquear(); llamar('borrarParticipacion', [id, cred()], hecho, fallo);
+  });
+  f.addEventListener('submit', function(ev){
+    ev.preventDefault(); bloquear();
+    llamar('modificarParticipacion', [id, { nombre: f.nombre.value, numero: f.numero.value, importe: f.importe.value }, cred()], hecho, fallo);
+  });
+  f.nombre.focus();
 }
 
 function prepararFormulario(){
@@ -270,8 +321,11 @@ function prepararFormulario(){
     try { localStorage.setItem('loteria_nombre', datos.nombre); } catch (err) {}
     $('fEnviar').disabled = true; $('msgForm').className = 'msg'; $('msgForm').textContent = 'Guardando…';
     llamar('anadirParticipacion', [datos], function(st){
+      if (st.nueva) guardarCodigo(st.nueva.id, st.nueva.codigo);
       pintar(st);
-      $('msgForm').className = 'msg ok'; $('msgForm').textContent = '¡Apuntado el ' + ('00000' + datos.numero).slice(-5) + '! Suerte 🍀';
+      $('msgForm').className = 'msg ok';
+      $('msgForm').innerHTML = '¡Apuntado el ' + st.nueva.numero + '! Suerte 🍀<br>Tu código para modificarlo: <span class="codigo">' +
+        esc(st.nueva.codigo) + '</span><br><span class="nota">Este móvil ya lo recuerda; apúntalo por si lo cambias desde otro sitio.</span>';
     }, function(m){
       $('fEnviar').disabled = false; $('msgForm').className = 'msg err'; $('msgForm').textContent = m;
     });
@@ -307,13 +361,18 @@ function prepararCompartir(){
 function iniciarCuenta(){
   clearInterval(cuentaAtras);
   if (!$('cuenta')) return;
-  var objetivo = new Date(S.inicioSorteo).getTime();
+  var hastaCierre = S.altasAbiertas;
+  var objetivo = new Date(hastaCierre ? S.cierre : S.inicioSorteo).getTime();
+  var pie = hastaCierre ? 'para cerrar altas y cambios · ' + esc(textoCierre()) : 'para el sorteo · 22 de diciembre, 9:00';
   function tic(){
     var d = objetivo - Date.now();
-    if (d <= 0) { $('cuenta').innerHTML = '¡Ya está aquí!<small>en breve empiezan a salir premios</small>'; return; }
+    if (d <= 0) {
+      clearInterval(cuentaAtras);
+      if (hastaCierre) { cargar(); return; }      // se cierra el plazo: recargar para bloquear cambios
+      $('cuenta').innerHTML = '¡Ya está aquí!<small>en breve empiezan a salir premios</small>'; return;
+    }
     var dias = Math.floor(d / 864e5), h = Math.floor(d % 864e5 / 36e5), m = Math.floor(d % 36e5 / 6e4), s = Math.floor(d % 6e4 / 1e3);
-    $('cuenta').innerHTML = dias + 'd ' + ('0' + h).slice(-2) + 'h ' + ('0' + m).slice(-2) + 'm ' + ('0' + s).slice(-2) + 's' +
-      '<small>para el sorteo · 22 de diciembre, 9:00</small>';
+    $('cuenta').innerHTML = dias + 'd ' + ('0' + h).slice(-2) + 'h ' + ('0' + m).slice(-2) + 'm ' + ('0' + s).slice(-2) + 's<small>' + pie + '</small>';
   }
   tic(); cuentaAtras = setInterval(tic, 1000);
 }
@@ -325,14 +384,16 @@ function programarRecarga(){
   var ms = S.fase === 'en_curso' || (diaSorteo && S.fase !== 'terminado') ? 60e3 : 5 * 60e3;
   temporizador = setTimeout(function(){
     var activo = document.activeElement;
-    if (activo && activo.tagName === 'INPUT') { programarRecarga(); return; } // no pisar a quien está escribiendo
+    if (editando || (activo && activo.tagName === 'INPUT')) { programarRecarga(); return; } // no pisar a quien está escribiendo
     cargar();
   }, ms);
 }
 
 $('activarAdmin').addEventListener('click', function(){
   if (!$('pin').value) { $('msgAdmin').className = 'msg err'; $('msgAdmin').textContent = 'Escribe el PIN.'; return; }
-  admin = true; pintarLista(); $('msgAdmin').className = 'msg ok'; $('msgAdmin').textContent = 'Botones de borrar visibles (el PIN se comprueba al borrar).';
+  admin = true; pintarLista(); $('msgAdmin').className = 'msg ok';
+  $('msgAdmin').textContent = S && S.altasAbiertas ? 'Modo administrador: puedes modificar o borrar cualquier participación (hasta el cierre).' :
+    'Modo administrador activado. El plazo de cambios ya está cerrado.';
 });
 $('forzar').addEventListener('click', function(){
   var b = this; b.disabled = true; $('msgAdmin').className = 'msg'; $('msgAdmin').textContent = 'Consultando loteriasyapuestas.es…';
